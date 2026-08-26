@@ -1,3 +1,4 @@
+import os
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -134,7 +135,26 @@ def mostrar_detalhes(event=None):
 
     except RuntimeError as erro:
         messagebox.showerror("Erro do Git", str(erro))
+def abrir_pasta():
+    repositorio = repositorio_selecionado()
 
+    if not repositorio:
+        messagebox.showwarning(
+            "Seleção necessária",
+            "Selecione um repositório.",
+        )
+        return
+
+    caminho = repositorio["caminho"]
+
+    if not Path(caminho).exists():
+        messagebox.showerror(
+            "Pasta não encontrada",
+            "A pasta deste repositório não existe mais.",
+        )
+        return
+
+    os.startfile(caminho)
 def atualizar_repositorio():
     repositorio = repositorio_selecionado()
 
@@ -308,6 +328,11 @@ ttk.Button(
     painel_direito,
     text="Atualizar",
     command=atualizar_repositorio,
+).pack(anchor=tk.E, pady=(0, 15))
+ttk.Button(
+    painel_direito,
+    text="Abrir pasta",
+    command=abrir_pasta,
 ).pack(anchor=tk.E, pady=(0, 15))
 ttk.Label(
     painel_direito,
