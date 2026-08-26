@@ -1,0 +1,351 @@
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+
+from banco import (
+    cadastrar_repositorio,
+    excluir_repositorio,
+    listar_repositorios,
+)
+
+from git_service import (
+    criar_commit,
+    iniciar_repositorio,
+    obter_arquivos_modificados,
+    obter_branch_atual,
+    obter_historico,
+    verificar_repositorio,
+)
+
+
+repositorios = []
+
+
+def atualizar_lista():
+    global repositorios
+
+    try:
+        repositorios = listar_repositorios()
+        lista_repositorios.delete(0, tk.END)
+
+        for repositorio in repositorios:
+            lista_repositorios.insert(
+                tk.END,
+                repositorio["nome"],
+            )
+
+        limpar_detalhes()
+
+    except Exception as erro:
+        messagebox.showerror(
+            "Erro no banco",
+            "Não foi possível consultar o DynamoDB Local."
+            f"\n\n{erro}",
+        )
+
+
+def adicionar_repositorio():
+    caminho = filedialog.askdirectory(
+        title="Selecione a pasta do projeto"
+    )
+
+    if not caminho:
+        return
+
+    if not verificar_repositorio(caminho):
+        resposta = messagebox.askyesno(
+            "Inicializar repositório",
+            "Essa pasta ainda não possui um repositório Git."
+            "\n\nDeseja executar o Git init nela?",
+        )
+
+        if not resposta:
+            return
+
+        try:
+            iniciar_repositorio(caminho)
+
+        except RuntimeError as erro:
+            messagebox.showerror("Erro do Git", str(erro))
+            return
+
+    nome = Path(caminho).name
+
+    try:
+        cadastrar_repositorio(nome, caminho)
+        atualizar_lista()
+
+        messagebox.showinfo(
+            "Repositório cadastrado",
+            f"{nome} foi adicionado com sucesso.",
+        )
+
+    except Exception as erro:
+        messagebox.showerror("Erro", str(erro))
+
+
+def repositorio_selecionado():
+    selecao = lista_repositorios.curselection()
+
+    if not selecao:
+        return None
+
+    return repositorios[selecao[0]]
+
+
+def mostrar_detalhes(event=None):
+    repositorio = repositorio_selecionado()
+
+    if not repositorio:
+        return
+
+    caminho = repositorio["caminho"]
+
+    try:
+        nome_valor.config(text=repositorio["nome"])
+        caminho_valor.config(text=caminho)
+        branch_valor.config(
+            text=obter_branch_atual(caminho)
+        )
+
+        lista_arquivos.delete(0, tk.END)
+        arquivos = obter_arquivos_modificados(caminho)
+
+        if arquivos:
+            for arquivo in arquivos:
+                lista_arquivos.insert(tk.END, arquivo)
+        else:
+            lista_arquivos.insert(
+                tk.END,
+                "Nenhuma alteração encontrada.",
+            )
+
+        lista_historico.delete(0, tk.END)
+        historico = obter_historico(caminho)
+
+        if historico:
+            for commit in historico:
+                lista_historico.insert(tk.END, commit)
+        else:
+            lista_historico.insert(
+                tk.END,
+                "Nenhum commit encontrado.",
+            )
+
+    except RuntimeError as erro:
+        messagebox.showerror("Erro do Git", str(erro))
+
+
+def fazer_commit():
+    repositorio = repositorio_selecionado()
+
+    if not repositorio:
+        messagebox.showwarning(
+            "Seleção necessária",
+            "Selecione um repositório.",
+        )
+        return
+
+    mensagem = campo_mensagem.get().strip()
+
+    if not mensagem:
+        messagebox.showwarning(
+            "Mensagem necessária",
+            "Digite uma mensagem para o commit.",
+        )
+        return
+
+    confirmar = messagebox.askyesno(
+        "Criar commit",
+        "Todos os arquivos modificados serão incluídos."
+        f"\n\nMensagem: {mensagem}"
+        "\n\nDeseja continuar?",
+    )
+
+    if not confirmar:
+        return
+
+    try:
+        criar_commit(
+            repositorio["caminho"],
+            mensagem,
+        )
+
+        campo_mensagem.delete(0, tk.END)
+        mostrar_detalhes()
+
+        messagebox.showinfo(
+            "Commit criado",
+            "O commit foi criado com sucesso.",
+        )
+
+    except (RuntimeError, ValueError) as erro:
+        messagebox.showerror(
+            "Não foi possível criar o commit",
+            str(erro),
+        )
+
+
+def remover_repositorio():
+    repositorio = repositorio_selecionado()
+
+    if not repositorio:
+        messagebox.showwarning(
+            "Seleção necessária",
+            "Selecione um repositório.",
+        )
+        return
+
+    resposta = messagebox.askyesno(
+        "Remover cadastro",
+        f"Remover {repositorio['nome']} da lista?"
+        "\n\nA pasta e os arquivos não serão excluídos.",
+    )
+
+    if resposta:
+        excluir_repositorio(repositorio["chave"])
+        atualizar_lista()
+
+
+def limpar_detalhes():
+    nome_valor.config(
+        text="Nenhum repositório selecionado"
+    )
+    caminho_valor.config(text="-")
+    branch_valor.config(text="-")
+
+    lista_arquivos.delete(0, tk.END)
+    lista_historico.delete(0, tk.END)
+    campo_mensagem.delete(0, tk.END)
+
+
+janela = tk.Tk()
+janela.title("Git Desktop Local")
+janela.geometry("1000x680")
+janela.minsize(800, 550)
+
+estilo = ttk.Style()
+estilo.theme_use("clam")
+
+painel_esquerdo = ttk.Frame(janela, padding=15)
+painel_esquerdo.pack(
+    side=tk.LEFT,
+    fill=tk.Y,
+)
+
+painel_direito = ttk.Frame(janela, padding=20)
+painel_direito.pack(
+    side=tk.RIGHT,
+    fill=tk.BOTH,
+    expand=True,
+)
+
+ttk.Label(
+    painel_esquerdo,
+    text="Repositórios",
+    font=("Segoe UI", 16, "bold"),
+).pack(anchor=tk.W, pady=(0, 10))
+
+lista_repositorios = tk.Listbox(
+    painel_esquerdo,
+    width=30,
+    font=("Segoe UI", 11),
+)
+lista_repositorios.pack(fill=tk.BOTH, expand=True)
+lista_repositorios.bind(
+    "<<ListboxSelect>>",
+    mostrar_detalhes,
+)
+
+ttk.Button(
+    painel_esquerdo,
+    text="Adicionar repositório",
+    command=adicionar_repositorio,
+).pack(fill=tk.X, pady=(10, 5))
+
+ttk.Button(
+    painel_esquerdo,
+    text="Remover da lista",
+    command=remover_repositorio,
+).pack(fill=tk.X)
+
+nome_valor = ttk.Label(
+    painel_direito,
+    text="Nenhum repositório selecionado",
+    font=("Segoe UI", 20, "bold"),
+)
+nome_valor.pack(anchor=tk.W)
+
+caminho_valor = ttk.Label(
+    painel_direito,
+    text="-",
+    foreground="#555555",
+)
+caminho_valor.pack(anchor=tk.W, pady=(5, 15))
+
+ttk.Label(
+    painel_direito,
+    text="Branch atual:",
+).pack(anchor=tk.W)
+
+branch_valor = ttk.Label(
+    painel_direito,
+    text="-",
+    font=("Segoe UI", 11, "bold"),
+)
+branch_valor.pack(anchor=tk.W, pady=(0, 15))
+
+ttk.Label(
+    painel_direito,
+    text="Arquivos modificados",
+    font=("Segoe UI", 12, "bold"),
+).pack(anchor=tk.W)
+
+lista_arquivos = tk.Listbox(
+    painel_direito,
+    height=8,
+    font=("Consolas", 10),
+)
+lista_arquivos.pack(
+    fill=tk.BOTH,
+    expand=True,
+    pady=(5, 15),
+)
+
+ttk.Label(
+    painel_direito,
+    text="Mensagem do commit",
+    font=("Segoe UI", 11, "bold"),
+).pack(anchor=tk.W)
+
+campo_mensagem = ttk.Entry(
+    painel_direito,
+    font=("Segoe UI", 11),
+)
+campo_mensagem.pack(fill=tk.X, pady=5)
+
+ttk.Button(
+    painel_direito,
+    text="Criar commit",
+    command=fazer_commit,
+).pack(anchor=tk.E, pady=(0, 15))
+
+ttk.Label(
+    painel_direito,
+    text="Histórico de commits",
+    font=("Segoe UI", 12, "bold"),
+).pack(anchor=tk.W)
+
+lista_historico = tk.Listbox(
+    painel_direito,
+    height=8,
+    font=("Consolas", 10),
+)
+lista_historico.pack(
+    fill=tk.BOTH,
+    expand=True,
+    pady=(5, 0),
+)
+
+atualizar_lista()
+janela.mainloop()
