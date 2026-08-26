@@ -135,7 +135,17 @@ def mostrar_detalhes(event=None):
     except RuntimeError as erro:
         messagebox.showerror("Erro do Git", str(erro))
 
+def atualizar_repositorio():
+    repositorio = repositorio_selecionado()
 
+    if not repositorio:
+        messagebox.showwarning(
+            "Seleção necessária",
+            "Selecione um repositório.",
+        )
+        return
+
+    mostrar_detalhes()
 def fazer_commit():
     repositorio = repositorio_selecionado()
 
@@ -294,7 +304,11 @@ branch_valor = ttk.Label(
     font=("Segoe UI", 11, "bold"),
 )
 branch_valor.pack(anchor=tk.W, pady=(0, 15))
-
+ttk.Button(
+    painel_direito,
+    text="Atualizar",
+    command=atualizar_repositorio,
+).pack(anchor=tk.E, pady=(0, 15))
 ttk.Label(
     painel_direito,
     text="Arquivos modificados",
