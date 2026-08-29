@@ -143,3 +143,16 @@ def listar_branches(caminho):
         for branch in resultado.splitlines()
         if branch.strip()
     ]
+def mesclar_branch(caminho, nome):
+    nome = nome.strip()
+
+    if not nome:
+        raise ValueError(
+            "Selecione uma branch para mesclar."
+        )
+
+    return executar_git(
+        caminho,
+        "merge",
+        nome,
+    )

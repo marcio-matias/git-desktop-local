@@ -14,13 +14,13 @@ from git_service import (
     criar_commit,
     iniciar_repositorio,
     listar_branches,
+    mesclar_branch,
     obter_arquivos_modificados,
     obter_branch_atual,
     obter_historico,
     trocar_branch,
     verificar_repositorio,
 )
-
 
 repositorios = []
 
@@ -293,7 +293,73 @@ def mudar_de_branch():
             "Não foi possível trocar de branch",
             str(erro),
         )
-        
+def mesclar_branch_selecionada():
+    repositorio = repositorio_selecionado()
+
+    if not repositorio:
+        messagebox.showwarning(
+            "Seleção necessária",
+            "Selecione um repositório.",
+        )
+        return
+
+    caminho = repositorio["caminho"]
+    branch_origem = caixa_branches.get().strip()
+    branch_atual = obter_branch_atual(caminho)
+
+    if not branch_origem:
+        messagebox.showwarning(
+            "Branch necessária",
+            "Selecione a branch que será mesclada.",
+        )
+        return
+
+    if branch_origem == branch_atual:
+        messagebox.showwarning(
+            "Mesclagem inválida",
+            "Selecione uma branch diferente da branch atual.",
+        )
+        return
+
+    arquivos = obter_arquivos_modificados(caminho)
+
+    if arquivos:
+        messagebox.showwarning(
+            "Alterações pendentes",
+            "Crie um commit antes de mesclar branches.",
+        )
+        return
+
+    confirmar = messagebox.askyesno(
+        "Mesclar branch",
+        f"Branch atual: {branch_atual}\n"
+        f"Branch que será mesclada: {branch_origem}\n\n"
+        f"As alterações de {branch_origem} serão trazidas "
+        f"para {branch_atual}.\n\n"
+        "Deseja continuar?",
+    )
+
+    if not confirmar:
+        return
+
+    try:
+        resultado = mesclar_branch(
+            caminho,
+            branch_origem,
+        )
+
+        mostrar_detalhes()
+
+        messagebox.showinfo(
+            "Mesclagem concluída",
+            resultado or "As branches foram mescladas.",
+        )
+
+    except (RuntimeError, ValueError) as erro:
+        messagebox.showerror(
+            "Não foi possível mesclar",
+            str(erro),
+        )
 def fazer_commit():
     repositorio = repositorio_selecionado()
 
@@ -547,6 +613,15 @@ ttk.Button(
     painel_botoes,
     text="Trocar branch",
     command=mudar_de_branch,
+).pack(
+    side=tk.LEFT,
+    padx=(0, 5),
+)
+
+ttk.Button(
+    painel_botoes,
+    text="Mesclar branch",
+    command=mesclar_branch_selecionada,
 ).pack(side=tk.LEFT)
 
 
