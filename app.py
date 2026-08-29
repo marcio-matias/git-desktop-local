@@ -1,7 +1,7 @@
 import os
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from banco import (
     cadastrar_repositorio,
@@ -10,11 +10,13 @@ from banco import (
 )
 
 from git_service import (
+    criar_branch,
     criar_commit,
     iniciar_repositorio,
     obter_arquivos_modificados,
     obter_branch_atual,
     obter_historico,
+    trocar_branch,
     verificar_repositorio,
 )
 
@@ -67,7 +69,10 @@ def adicionar_repositorio():
             iniciar_repositorio(caminho)
 
         except RuntimeError as erro:
-            messagebox.showerror("Erro do Git", str(erro))
+            messagebox.showerror(
+                "Erro do Git",
+                str(erro),
+            )
             return
 
     nome = Path(caminho).name
@@ -82,7 +87,10 @@ def adicionar_repositorio():
         )
 
     except Exception as erro:
-        messagebox.showerror("Erro", str(erro))
+        messagebox.showerror(
+            "Erro",
+            str(erro),
+        )
 
 
 def repositorio_selecionado():
@@ -103,8 +111,12 @@ def mostrar_detalhes(event=None):
     caminho = repositorio["caminho"]
 
     try:
-        nome_valor.config(text=repositorio["nome"])
-        caminho_valor.config(text=caminho)
+        nome_valor.config(
+            text=repositorio["nome"]
+        )
+        caminho_valor.config(
+            text=caminho
+        )
         branch_valor.config(
             text=obter_branch_atual(caminho)
         )
@@ -114,7 +126,10 @@ def mostrar_detalhes(event=None):
 
         if arquivos:
             for arquivo in arquivos:
-                lista_arquivos.insert(tk.END, arquivo)
+                lista_arquivos.insert(
+                    tk.END,
+                    arquivo,
+                )
         else:
             lista_arquivos.insert(
                 tk.END,
@@ -126,7 +141,10 @@ def mostrar_detalhes(event=None):
 
         if historico:
             for commit in historico:
-                lista_historico.insert(tk.END, commit)
+                lista_historico.insert(
+                    tk.END,
+                    commit,
+                )
         else:
             lista_historico.insert(
                 tk.END,
@@ -134,7 +152,25 @@ def mostrar_detalhes(event=None):
             )
 
     except RuntimeError as erro:
-        messagebox.showerror("Erro do Git", str(erro))
+        messagebox.showerror(
+            "Erro do Git",
+            str(erro),
+        )
+
+
+def atualizar_repositorio():
+    repositorio = repositorio_selecionado()
+
+    if not repositorio:
+        messagebox.showwarning(
+            "Seleção necessária",
+            "Selecione um repositório.",
+        )
+        return
+
+    mostrar_detalhes()
+
+
 def abrir_pasta():
     repositorio = repositorio_selecionado()
 
@@ -155,7 +191,9 @@ def abrir_pasta():
         return
 
     os.startfile(caminho)
-def atualizar_repositorio():
+
+
+def criar_nova_branch():
     repositorio = repositorio_selecionado()
 
     if not repositorio:
@@ -165,7 +203,74 @@ def atualizar_repositorio():
         )
         return
 
-    mostrar_detalhes()
+    nome = simpledialog.askstring(
+        "Criar branch",
+        "Digite o nome da nova branch:",
+        parent=janela,
+    )
+
+    if nome is None:
+        return
+
+    try:
+        criar_branch(
+            repositorio["caminho"],
+            nome,
+        )
+
+        mostrar_detalhes()
+
+        messagebox.showinfo(
+            "Branch criada",
+            f"A branch {nome} foi criada e selecionada.",
+        )
+
+    except (RuntimeError, ValueError) as erro:
+        messagebox.showerror(
+            "Não foi possível criar a branch",
+            str(erro),
+        )
+
+
+def mudar_de_branch():
+    repositorio = repositorio_selecionado()
+
+    if not repositorio:
+        messagebox.showwarning(
+            "Seleção necessária",
+            "Selecione um repositório.",
+        )
+        return
+
+    nome = simpledialog.askstring(
+        "Trocar branch",
+        "Digite o nome da branch existente:",
+        parent=janela,
+    )
+
+    if nome is None:
+        return
+
+    try:
+        trocar_branch(
+            repositorio["caminho"],
+            nome,
+        )
+
+        mostrar_detalhes()
+
+        messagebox.showinfo(
+            "Branch alterada",
+            f"Agora você está na branch {nome}.",
+        )
+
+    except (RuntimeError, ValueError) as erro:
+        messagebox.showerror(
+            "Não foi possível trocar de branch",
+            str(erro),
+        )
+
+
 def fazer_commit():
     repositorio = repositorio_selecionado()
 
@@ -232,9 +337,20 @@ def remover_repositorio():
         "\n\nA pasta e os arquivos não serão excluídos.",
     )
 
-    if resposta:
-        excluir_repositorio(repositorio["chave"])
+    if not resposta:
+        return
+
+    try:
+        excluir_repositorio(
+            repositorio["chave"]
+        )
         atualizar_lista()
+
+    except Exception as erro:
+        messagebox.showerror(
+            "Erro no banco",
+            str(erro),
+        )
 
 
 def limpar_detalhes():
@@ -251,37 +367,42 @@ def limpar_detalhes():
 
 janela = tk.Tk()
 janela.title("Git Desktop Local")
-janela.geometry("1000x680")
-janela.minsize(800, 550)
+janela.geometry("1000x700")
+janela.minsize(850, 600)
 
 estilo = ttk.Style()
 estilo.theme_use("clam")
 
-painel_esquerdo = ttk.Frame(janela, padding=15)
+
+# Painel esquerdo
+
+painel_esquerdo = ttk.Frame(
+    janela,
+    padding=15,
+)
 painel_esquerdo.pack(
     side=tk.LEFT,
     fill=tk.Y,
-)
-
-painel_direito = ttk.Frame(janela, padding=20)
-painel_direito.pack(
-    side=tk.RIGHT,
-    fill=tk.BOTH,
-    expand=True,
 )
 
 ttk.Label(
     painel_esquerdo,
     text="Repositórios",
     font=("Segoe UI", 16, "bold"),
-).pack(anchor=tk.W, pady=(0, 10))
+).pack(
+    anchor=tk.W,
+    pady=(0, 10),
+)
 
 lista_repositorios = tk.Listbox(
     painel_esquerdo,
     width=30,
     font=("Segoe UI", 11),
 )
-lista_repositorios.pack(fill=tk.BOTH, expand=True)
+lista_repositorios.pack(
+    fill=tk.BOTH,
+    expand=True,
+)
 lista_repositorios.bind(
     "<<ListboxSelect>>",
     mostrar_detalhes,
@@ -291,13 +412,29 @@ ttk.Button(
     painel_esquerdo,
     text="Adicionar repositório",
     command=adicionar_repositorio,
-).pack(fill=tk.X, pady=(10, 5))
+).pack(
+    fill=tk.X,
+    pady=(10, 5),
+)
 
 ttk.Button(
     painel_esquerdo,
     text="Remover da lista",
     command=remover_repositorio,
 ).pack(fill=tk.X)
+
+
+# Painel direito
+
+painel_direito = ttk.Frame(
+    janela,
+    padding=20,
+)
+painel_direito.pack(
+    side=tk.RIGHT,
+    fill=tk.BOTH,
+    expand=True,
+)
 
 nome_valor = ttk.Label(
     painel_direito,
@@ -311,7 +448,10 @@ caminho_valor = ttk.Label(
     text="-",
     foreground="#555555",
 )
-caminho_valor.pack(anchor=tk.W, pady=(5, 15))
+caminho_valor.pack(
+    anchor=tk.W,
+    pady=(5, 15),
+)
 
 ttk.Label(
     painel_direito,
@@ -323,17 +463,56 @@ branch_valor = ttk.Label(
     text="-",
     font=("Segoe UI", 11, "bold"),
 )
-branch_valor.pack(anchor=tk.W, pady=(0, 15))
+branch_valor.pack(
+    anchor=tk.W,
+    pady=(0, 10),
+)
+
+
+# Botões de ações
+
+painel_botoes = ttk.Frame(painel_direito)
+painel_botoes.pack(
+    fill=tk.X,
+    pady=(0, 15),
+)
+
 ttk.Button(
-    painel_direito,
+    painel_botoes,
     text="Atualizar",
     command=atualizar_repositorio,
-).pack(anchor=tk.E, pady=(0, 15))
+).pack(
+    side=tk.LEFT,
+    padx=(0, 5),
+)
+
 ttk.Button(
-    painel_direito,
+    painel_botoes,
     text="Abrir pasta",
     command=abrir_pasta,
-).pack(anchor=tk.E, pady=(0, 15))
+).pack(
+    side=tk.LEFT,
+    padx=(0, 5),
+)
+
+ttk.Button(
+    painel_botoes,
+    text="Criar branch",
+    command=criar_nova_branch,
+).pack(
+    side=tk.LEFT,
+    padx=(0, 5),
+)
+
+ttk.Button(
+    painel_botoes,
+    text="Trocar branch",
+    command=mudar_de_branch,
+).pack(side=tk.LEFT)
+
+
+# Arquivos modificados
+
 ttk.Label(
     painel_direito,
     text="Arquivos modificados",
@@ -351,6 +530,9 @@ lista_arquivos.pack(
     pady=(5, 15),
 )
 
+
+# Commit
+
 ttk.Label(
     painel_direito,
     text="Mensagem do commit",
@@ -361,13 +543,22 @@ campo_mensagem = ttk.Entry(
     painel_direito,
     font=("Segoe UI", 11),
 )
-campo_mensagem.pack(fill=tk.X, pady=5)
+campo_mensagem.pack(
+    fill=tk.X,
+    pady=5,
+)
 
 ttk.Button(
     painel_direito,
     text="Criar commit",
     command=fazer_commit,
-).pack(anchor=tk.E, pady=(0, 15))
+).pack(
+    anchor=tk.E,
+    pady=(0, 15),
+)
+
+
+# Histórico
 
 ttk.Label(
     painel_direito,
@@ -385,6 +576,7 @@ lista_historico.pack(
     expand=True,
     pady=(5, 0),
 )
+
 
 atualizar_lista()
 janela.mainloop()

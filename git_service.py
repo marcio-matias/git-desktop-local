@@ -103,3 +103,28 @@ def criar_commit(caminho, mensagem):
         "-m",
         mensagem,
     )
+def criar_branch(caminho, nome):
+    nome = nome.strip()
+
+    if not nome:
+        raise ValueError("Digite o nome da nova branch.")
+
+    return executar_git(
+        caminho,
+        "switch",
+        "-c",
+        nome,
+    )
+
+
+def trocar_branch(caminho, nome):
+    nome = nome.strip()
+
+    if not nome:
+        raise ValueError("Digite o nome da branch.")
+
+    return executar_git(
+        caminho,
+        "switch",
+        nome,
+    )
