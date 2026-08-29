@@ -13,6 +13,7 @@ from git_service import (
     criar_branch,
     criar_commit,
     iniciar_repositorio,
+    listar_branches,
     obter_arquivos_modificados,
     obter_branch_atual,
     obter_historico,
@@ -117,9 +118,21 @@ def mostrar_detalhes(event=None):
         caminho_valor.config(
             text=caminho
         )
+        branch_atual = obter_branch_atual(caminho)
+
         branch_valor.config(
-            text=obter_branch_atual(caminho)
+            text=branch_atual
         )
+
+        branches = listar_branches(caminho)
+        caixa_branches["values"] = branches
+
+        if branch_atual in branches:
+            caixa_branches.set(branch_atual)
+        elif branches:
+            caixa_branches.current(0)
+        else:
+            caixa_branches.set("")
 
         lista_arquivos.delete(0, tk.END)
         arquivos = obter_arquivos_modificados(caminho)
@@ -242,13 +255,24 @@ def mudar_de_branch():
         )
         return
 
-    nome = simpledialog.askstring(
-        "Trocar branch",
-        "Digite o nome da branch existente:",
-        parent=janela,
+    nome = caixa_branches.get().strip()
+
+    if not nome:
+        messagebox.showwarning(
+            "Branch necessária",
+            "Selecione uma branch na lista.",
+        )
+        return
+
+    branch_atual = obter_branch_atual(
+        repositorio["caminho"]
     )
 
-    if nome is None:
+    if nome == branch_atual:
+        messagebox.showinfo(
+            "Branch atual",
+            f"Você já está na branch {nome}.",
+        )
         return
 
     try:
@@ -264,13 +288,12 @@ def mudar_de_branch():
             f"Agora você está na branch {nome}.",
         )
 
-    except (RuntimeError, ValueError) as erro:
+    except RuntimeError as erro:
         messagebox.showerror(
             "Não foi possível trocar de branch",
             str(erro),
         )
-
-
+        
 def fazer_commit():
     repositorio = repositorio_selecionado()
 
@@ -359,6 +382,8 @@ def limpar_detalhes():
     )
     caminho_valor.config(text="-")
     branch_valor.config(text="-")
+    caixa_branches.set("")
+    caixa_branches["values"] = []
 
     lista_arquivos.delete(0, tk.END)
     lista_historico.delete(0, tk.END)
@@ -398,6 +423,7 @@ lista_repositorios = tk.Listbox(
     painel_esquerdo,
     width=30,
     font=("Segoe UI", 11),
+    exportselection=False,
 )
 lista_repositorios.pack(
     fill=tk.BOTH,
@@ -467,7 +493,20 @@ branch_valor.pack(
     anchor=tk.W,
     pady=(0, 10),
 )
+ttk.Label(
+    painel_direito,
+    text="Branches disponíveis:",
+).pack(anchor=tk.W)
 
+caixa_branches = ttk.Combobox(
+    painel_direito,
+    state="readonly",
+    font=("Segoe UI", 10),
+)
+caixa_branches.pack(
+    fill=tk.X,
+    pady=(5, 10),
+)
 
 # Botões de ações
 

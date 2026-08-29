@@ -128,3 +128,18 @@ def trocar_branch(caminho, nome):
         "switch",
         nome,
     )
+def listar_branches(caminho):
+    resultado = executar_git(
+        caminho,
+        "branch",
+        "--format=%(refname:short)",
+    )
+
+    if not resultado:
+        return []
+
+    return [
+        branch.strip()
+        for branch in resultado.splitlines()
+        if branch.strip()
+    ]
