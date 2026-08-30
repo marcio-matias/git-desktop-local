@@ -1,4 +1,12 @@
 .venv/
+.build-venv/
 .idea/
 __pycache__/
 *.pyc
+.vscode/
+.env
+build/
+dist/
+*.spec
+Thumbs.db
+.DS_Store

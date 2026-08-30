@@ -3,6 +3,7 @@ from datetime import datetime
 from pathlib import Path
 
 import boto3
+from botocore.exceptions import ClientError
 
 
 dynamodb = boto3.resource(
@@ -14,6 +15,26 @@ dynamodb = boto3.resource(
 )
 
 tabela = dynamodb.Table("GitDesktopLocal")
+
+
+def garantir_tabela():
+    """Cria a tabela na primeira execução, se ela ainda não existir."""
+    try:
+        tabela.load()
+    except ClientError as erro:
+        codigo = erro.response.get("Error", {}).get("Code")
+        if codigo != "ResourceNotFoundException":
+            raise
+
+        criada = dynamodb.create_table(
+            TableName="GitDesktopLocal",
+            KeySchema=[{"AttributeName": "chave", "KeyType": "HASH"}],
+            AttributeDefinitions=[
+                {"AttributeName": "chave", "AttributeType": "S"}
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        criada.wait_until_exists()
 
 
 def gerar_chave(caminho):

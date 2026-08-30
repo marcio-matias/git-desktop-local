@@ -1,19 +1,58 @@
 import os
-import tkinter as tk
+import ctypes
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
+
+
+def _preparar_tcl_no_windows():
+    """Inicializa o Tcl antes do Tkinter em instalações Windows afetadas."""
+    if os.name != "nt":
+        return
+
+    candidatos = [
+        Path(getattr(sys, "_MEIPASS", "")) / "tcl86t.dll",
+        Path(sys.base_prefix) / "DLLs" / "tcl86t.dll",
+        Path(sys.executable).parent / "tcl86t.dll",
+    ]
+
+    for dll in candidatos:
+        if not dll.is_file():
+            continue
+        try:
+            biblioteca = ctypes.WinDLL(str(dll))
+            biblioteca.Tcl_FindExecutable.argtypes = [ctypes.c_char_p]
+            biblioteca.Tcl_FindExecutable(sys.executable.encode("utf-8"))
+            return
+        except (OSError, AttributeError):
+            continue
+
+
+_preparar_tcl_no_windows()
+
+import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from banco import (
     cadastrar_repositorio,
     excluir_repositorio,
+    garantir_tabela,
     listar_repositorios,
 )
 
 from git_service import (
+    baixar_do_remoto,
+    clonar_repositorio,
     configurar_remoto,
     criar_branch,
     criar_commit,
+    criar_gitignore,
     enviar_para_remoto,
+    excluir_branch,
     iniciar_repositorio,
     listar_branches,
     mesclar_branch,
@@ -21,12 +60,97 @@ from git_service import (
     obter_branch_atual,
     obter_historico,
     obter_remoto,
+    obter_status_sincronizacao,
     trocar_branch,
     verificar_repositorio,
 )
 
 
 repositorios = []
+
+
+def _porta_aberta(porta=8000):
+    try:
+        with socket.create_connection(("127.0.0.1", porta), timeout=0.4):
+            return True
+    except OSError:
+        return False
+
+
+def iniciar_banco_local():
+    """Inicia o DynamoDB Local sem abrir uma janela de terminal."""
+    if _porta_aberta():
+        garantir_tabela()
+        return
+
+    pasta = Path(os.environ.get("DYNAMODB_LOCAL_HOME", r"C:\DynamoDBLocal"))
+    arquivo_jar = pasta / "DynamoDBLocal.jar"
+    pasta_bibliotecas = pasta / "DynamoDBLocal_lib"
+    java = shutil.which("java")
+
+    if not java:
+        raise RuntimeError("Java não foi encontrado no computador.")
+    if not arquivo_jar.is_file() or not pasta_bibliotecas.is_dir():
+        raise RuntimeError(
+            "O DynamoDB Local não foi encontrado em C:\\DynamoDBLocal."
+        )
+
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    subprocess.Popen(
+        [
+            java,
+            f"-Djava.library.path={pasta_bibliotecas}",
+            "-jar",
+            str(arquivo_jar),
+            "-sharedDb",
+        ],
+        cwd=str(pasta),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=flags,
+    )
+
+    limite = time.monotonic() + 15
+    while time.monotonic() < limite:
+        if _porta_aberta():
+            garantir_tabela()
+            return
+        time.sleep(0.25)
+
+    raise RuntimeError("O DynamoDB Local não respondeu na porta 8000.")
+
+
+def executar_em_segundo_plano(descricao, operacao, ao_concluir=None):
+    status_execucao.config(text=descricao)
+    janela.config(cursor="watch")
+
+    def finalizar(resultado=None, erro=None):
+        janela.config(cursor="")
+
+        if erro:
+            status_execucao.config(text="A operação falhou")
+            messagebox.showerror(
+                "Operação não concluída",
+                str(erro),
+            )
+            return
+
+        status_execucao.config(text="Operação concluída")
+
+        if ao_concluir:
+            ao_concluir(resultado)
+
+    def executar():
+        try:
+            resultado = operacao()
+            janela.after(0, finalizar, resultado, None)
+        except Exception as erro:
+            janela.after(0, finalizar, None, erro)
+
+    threading.Thread(
+        target=executar,
+        daemon=True,
+    ).start()
 
 
 def atualizar_lista():
@@ -142,6 +266,11 @@ def mostrar_detalhes(event=None):
                 remoto
                 or "Nenhum repositório remoto configurado"
             )
+        )
+
+        sincronizacao = obter_status_sincronizacao(caminho)
+        sincronizacao_valor.config(
+            text=sincronizacao["mensagem"]
         )
 
         branches = listar_branches(caminho)
@@ -533,20 +662,165 @@ def enviar_ao_github():
     if not confirmar:
         return
 
-    try:
-        resultado = enviar_para_remoto(caminho)
+    def concluido(resultado):
         mostrar_detalhes()
-
         messagebox.showinfo(
             "Envio concluído",
             resultado or "Os commits foram enviados ao GitHub.",
         )
 
-    except (RuntimeError, ValueError) as erro:
-        messagebox.showerror(
-            "Não foi possível enviar ao GitHub",
-            str(erro),
+    executar_em_segundo_plano(
+        "Enviando commits ao GitHub...",
+        lambda: enviar_para_remoto(caminho),
+        concluido,
+    )
+
+
+def baixar_do_github():
+    repositorio = repositorio_selecionado()
+
+    if not repositorio:
+        messagebox.showwarning(
+            "Seleção necessária",
+            "Selecione um repositório.",
         )
+        return
+
+    caminho = repositorio["caminho"]
+
+    if not messagebox.askyesno(
+        "Baixar do GitHub",
+        "Deseja baixar as alterações da branch remota?",
+    ):
+        return
+
+    def concluido(resultado):
+        mostrar_detalhes()
+        messagebox.showinfo(
+            "Download concluído",
+            resultado or "O projeto já estava atualizado.",
+        )
+
+    executar_em_segundo_plano(
+        "Baixando alterações do GitHub...",
+        lambda: baixar_do_remoto(caminho),
+        concluido,
+    )
+
+
+def consultar_sincronizacao():
+    repositorio = repositorio_selecionado()
+
+    if not repositorio:
+        messagebox.showwarning(
+            "Seleção necessária",
+            "Selecione um repositório.",
+        )
+        return
+
+    caminho = repositorio["caminho"]
+
+    def concluido(resultado):
+        sincronizacao_valor.config(text=resultado["mensagem"])
+        messagebox.showinfo(
+            "Situação da sincronização",
+            resultado["mensagem"],
+        )
+
+    executar_em_segundo_plano(
+        "Consultando o GitHub...",
+        lambda: obter_status_sincronizacao(caminho, atualizar=True),
+        concluido,
+    )
+
+
+def excluir_branch_selecionada():
+    repositorio = repositorio_selecionado()
+
+    if not repositorio:
+        messagebox.showwarning(
+            "Seleção necessária",
+            "Selecione um repositório.",
+        )
+        return
+
+    nome = caixa_branches.get().strip()
+
+    if not messagebox.askyesno(
+        "Excluir branch",
+        f"Deseja excluir a branch local {nome}?",
+    ):
+        return
+
+    try:
+        excluir_branch(repositorio["caminho"], nome)
+        mostrar_detalhes()
+        messagebox.showinfo(
+            "Branch excluída",
+            f"A branch {nome} foi excluída.",
+        )
+    except (RuntimeError, ValueError) as erro:
+        messagebox.showerror("Não foi possível excluir", str(erro))
+
+
+def preparar_gitignore():
+    repositorio = repositorio_selecionado()
+
+    if not repositorio:
+        messagebox.showwarning(
+            "Seleção necessária",
+            "Selecione um repositório.",
+        )
+        return
+
+    try:
+        resultado = criar_gitignore(repositorio["caminho"])
+        mostrar_detalhes()
+        messagebox.showinfo(".gitignore", resultado)
+    except OSError as erro:
+        messagebox.showerror("Não foi possível criar o .gitignore", str(erro))
+
+
+def clonar_do_github():
+    url = simpledialog.askstring(
+        "Clonar repositório",
+        "Cole a URL HTTPS do repositório:",
+        parent=janela,
+    )
+
+    if not url:
+        return
+
+    pasta_pai = filedialog.askdirectory(
+        title="Selecione onde o projeto será salvo"
+    )
+
+    if not pasta_pai:
+        return
+
+    nome = Path(url.rstrip("/")).name
+
+    if nome.lower().endswith(".git"):
+        nome = nome[:-4]
+
+    destino = Path(pasta_pai) / nome
+
+    def concluido(resultado):
+        try:
+            cadastrar_repositorio(nome, str(destino))
+            atualizar_lista()
+            messagebox.showinfo(
+                "Repositório clonado",
+                resultado or f"Projeto salvo em:\n{destino}",
+            )
+        except Exception as erro:
+            messagebox.showerror("Erro ao cadastrar", str(erro))
+
+    executar_em_segundo_plano(
+        "Clonando o repositório...",
+        lambda: clonar_repositorio(url, destino),
+        concluido,
+    )
 
 
 def remover_repositorio():
@@ -593,6 +867,7 @@ def limpar_detalhes():
     remoto_valor.config(
         text="Nenhum repositório remoto configurado"
     )
+    sincronizacao_valor.config(text="-")
 
     caixa_branches.set("")
     caixa_branches["values"] = []
@@ -611,6 +886,29 @@ janela.minsize(850, 600)
 
 estilo = ttk.Style()
 estilo.theme_use("clam")
+estilo.configure(
+    "TButton",
+    font=("Segoe UI", 10),
+    padding=(10, 6),
+)
+estilo.configure(
+    "Accent.TButton",
+    foreground="white",
+    background="#0969da",
+)
+estilo.map(
+    "Accent.TButton",
+    background=[("active", "#0757b8")],
+)
+estilo.configure(
+    "Danger.TButton",
+    foreground="white",
+    background="#cf222e",
+)
+estilo.map(
+    "Danger.TButton",
+    background=[("active", "#a40e26")],
+)
 
 
 # Painel esquerdo
@@ -658,6 +956,16 @@ ttk.Button(
 ).pack(
     fill=tk.X,
     pady=(10, 5),
+)
+
+ttk.Button(
+    painel_esquerdo,
+    text="Clonar do GitHub",
+    command=clonar_do_github,
+    style="Accent.TButton",
+).pack(
+    fill=tk.X,
+    pady=(0, 5),
 )
 
 ttk.Button(
@@ -713,6 +1021,22 @@ remoto_valor = ttk.Label(
 remoto_valor.pack(
     anchor=tk.W,
     pady=(3, 5),
+)
+
+ttk.Label(
+    painel_direito,
+    text="Sincronização:",
+).pack(anchor=tk.W)
+
+sincronizacao_valor = ttk.Label(
+    painel_direito,
+    text="-",
+    foreground="#0969da",
+    font=("Segoe UI", 10, "bold"),
+)
+sincronizacao_valor.pack(
+    anchor=tk.W,
+    pady=(3, 8),
 )
 
 ttk.Button(
@@ -815,56 +1139,116 @@ ttk.Button(
     painel_botoes,
     text="Enviar ao GitHub",
     command=enviar_ao_github,
+    style="Accent.TButton",
+).pack(
+    side=tk.LEFT,
+    padx=(0, 5),
+)
+
+ttk.Button(
+    painel_botoes,
+    text="Baixar do GitHub",
+    command=baixar_do_github,
+    style="Accent.TButton",
+).pack(side=tk.LEFT)
+
+painel_botoes_2 = ttk.Frame(painel_direito)
+painel_botoes_2.pack(
+    fill=tk.X,
+    pady=(0, 15),
+)
+
+ttk.Button(
+    painel_botoes_2,
+    text="Verificar sincronização",
+    command=consultar_sincronizacao,
+).pack(
+    side=tk.LEFT,
+    padx=(0, 5),
+)
+
+ttk.Button(
+    painel_botoes_2,
+    text="Criar/atualizar .gitignore",
+    command=preparar_gitignore,
+).pack(
+    side=tk.LEFT,
+    padx=(0, 5),
+)
+
+ttk.Button(
+    painel_botoes_2,
+    text="Excluir branch",
+    command=excluir_branch_selecionada,
+    style="Danger.TButton",
 ).pack(side=tk.LEFT)
 
 
-# Arquivos modificados
+# Alterações e commit
 
-ttk.Label(
-    painel_direito,
-    text="Arquivos modificados",
-    font=("Segoe UI", 12, "bold"),
-).pack(anchor=tk.W)
-
-lista_arquivos = tk.Listbox(
-    painel_direito,
-    height=8,
-    font=("Consolas", 10),
-)
-
-lista_arquivos.pack(
+painel_alteracoes = ttk.Frame(painel_direito)
+painel_alteracoes.pack(
     fill=tk.BOTH,
     expand=True,
     pady=(5, 15),
 )
 
-
-# Commit
+painel_arquivos = ttk.Frame(painel_alteracoes)
+painel_arquivos.pack(
+    side=tk.LEFT,
+    fill=tk.BOTH,
+    expand=True,
+)
 
 ttk.Label(
-    painel_direito,
-    text="Mensagem do commit",
-    font=("Segoe UI", 11, "bold"),
+    painel_arquivos,
+    text="Arquivos modificados",
+    font=("Segoe UI", 12, "bold"),
+).pack(anchor=tk.W)
+
+lista_arquivos = tk.Listbox(
+    painel_arquivos,
+    height=8,
+    font=("Consolas", 10),
+)
+lista_arquivos.pack(
+    fill=tk.BOTH,
+    expand=True,
+    pady=(5, 0),
+)
+
+painel_commit = ttk.LabelFrame(
+    painel_alteracoes,
+    text="Criar commit",
+    padding=12,
+)
+painel_commit.pack(
+    side=tk.RIGHT,
+    fill=tk.Y,
+    padx=(15, 0),
+)
+
+ttk.Label(
+    painel_commit,
+    text="Mensagem do commit:",
+    font=("Segoe UI", 10, "bold"),
 ).pack(anchor=tk.W)
 
 campo_mensagem = ttk.Entry(
-    painel_direito,
+    painel_commit,
+    width=34,
     font=("Segoe UI", 11),
 )
-
 campo_mensagem.pack(
     fill=tk.X,
-    pady=5,
+    pady=(8, 12),
 )
 
 ttk.Button(
-    painel_direito,
+    painel_commit,
     text="Criar commit",
     command=fazer_commit,
-).pack(
-    anchor=tk.E,
-    pady=(0, 15),
-)
+).pack(fill=tk.X)
 
 
 # Histórico
@@ -887,6 +1271,27 @@ lista_historico.pack(
     pady=(5, 0),
 )
 
+status_execucao = ttk.Label(
+    janela,
+    text="Pronto",
+    anchor=tk.W,
+    padding=(10, 5),
+    foreground="#555555",
+)
+status_execucao.pack(
+    side=tk.BOTTOM,
+    fill=tk.X,
+)
+
+
+try:
+    iniciar_banco_local()
+except Exception as erro:
+    messagebox.showerror(
+        "Banco local não iniciado",
+        "Não foi possível iniciar automaticamente o DynamoDB Local."
+        f"\n\n{erro}",
+    )
 
 atualizar_lista()
 janela.mainloop()
