@@ -10,17 +10,21 @@ from banco import (
 )
 
 from git_service import (
+    configurar_remoto,
     criar_branch,
     criar_commit,
+    enviar_para_remoto,
     iniciar_repositorio,
     listar_branches,
     mesclar_branch,
     obter_arquivos_modificados,
     obter_branch_atual,
     obter_historico,
+    obter_remoto,
     trocar_branch,
     verificar_repositorio,
 )
+
 
 repositorios = []
 
@@ -100,7 +104,12 @@ def repositorio_selecionado():
     if not selecao:
         return None
 
-    return repositorios[selecao[0]]
+    indice = selecao[0]
+
+    if indice >= len(repositorios):
+        return None
+
+    return repositorios[indice]
 
 
 def mostrar_detalhes(event=None):
@@ -115,13 +124,24 @@ def mostrar_detalhes(event=None):
         nome_valor.config(
             text=repositorio["nome"]
         )
+
         caminho_valor.config(
             text=caminho
         )
+
         branch_atual = obter_branch_atual(caminho)
 
         branch_valor.config(
-            text=branch_atual
+            text=branch_atual or "-"
+        )
+
+        remoto = obter_remoto(caminho)
+
+        remoto_valor.config(
+            text=(
+                remoto
+                or "Nenhum repositório remoto configurado"
+            )
         )
 
         branches = listar_branches(caminho)
@@ -129,8 +149,10 @@ def mostrar_detalhes(event=None):
 
         if branch_atual in branches:
             caixa_branches.set(branch_atual)
+
         elif branches:
             caixa_branches.current(0)
+
         else:
             caixa_branches.set("")
 
@@ -143,6 +165,7 @@ def mostrar_detalhes(event=None):
                     tk.END,
                     arquivo,
                 )
+
         else:
             lista_arquivos.insert(
                 tk.END,
@@ -158,6 +181,7 @@ def mostrar_detalhes(event=None):
                     tk.END,
                     commit,
                 )
+
         else:
             lista_historico.insert(
                 tk.END,
@@ -203,7 +227,14 @@ def abrir_pasta():
         )
         return
 
-    os.startfile(caminho)
+    try:
+        os.startfile(caminho)
+
+    except OSError as erro:
+        messagebox.showerror(
+            "Não foi possível abrir a pasta",
+            str(erro),
+        )
 
 
 def criar_nova_branch():
@@ -223,6 +254,15 @@ def criar_nova_branch():
     )
 
     if nome is None:
+        return
+
+    nome = nome.strip()
+
+    if not nome:
+        messagebox.showwarning(
+            "Nome necessário",
+            "Digite o nome da nova branch.",
+        )
         return
 
     try:
@@ -264,9 +304,8 @@ def mudar_de_branch():
         )
         return
 
-    branch_atual = obter_branch_atual(
-        repositorio["caminho"]
-    )
+    caminho = repositorio["caminho"]
+    branch_atual = obter_branch_atual(caminho)
 
     if nome == branch_atual:
         messagebox.showinfo(
@@ -276,11 +315,7 @@ def mudar_de_branch():
         return
 
     try:
-        trocar_branch(
-            repositorio["caminho"],
-            nome,
-        )
-
+        trocar_branch(caminho, nome)
         mostrar_detalhes()
 
         messagebox.showinfo(
@@ -293,6 +328,8 @@ def mudar_de_branch():
             "Não foi possível trocar de branch",
             str(erro),
         )
+
+
 def mesclar_branch_selecionada():
     repositorio = repositorio_selecionado()
 
@@ -360,6 +397,61 @@ def mesclar_branch_selecionada():
             "Não foi possível mesclar",
             str(erro),
         )
+
+
+def configurar_repositorio_remoto():
+    repositorio = repositorio_selecionado()
+
+    if not repositorio:
+        messagebox.showwarning(
+            "Seleção necessária",
+            "Selecione um repositório.",
+        )
+        return
+
+    caminho = repositorio["caminho"]
+
+    try:
+        remoto_atual = obter_remoto(caminho)
+
+    except RuntimeError:
+        remoto_atual = ""
+
+    url = simpledialog.askstring(
+        "Configurar GitHub",
+        "Cole a URL do repositório no GitHub:",
+        initialvalue=remoto_atual or "",
+        parent=janela,
+    )
+
+    if url is None:
+        return
+
+    url = url.strip()
+
+    if not url:
+        messagebox.showwarning(
+            "URL necessária",
+            "Informe a URL do repositório remoto.",
+        )
+        return
+
+    try:
+        configurar_remoto(caminho, url)
+        remoto_valor.config(text=url)
+
+        messagebox.showinfo(
+            "GitHub configurado",
+            "O repositório remoto foi configurado.",
+        )
+
+    except (RuntimeError, ValueError) as erro:
+        messagebox.showerror(
+            "Não foi possível configurar o GitHub",
+            str(erro),
+        )
+
+
 def fazer_commit():
     repositorio = repositorio_selecionado()
 
@@ -410,6 +502,53 @@ def fazer_commit():
         )
 
 
+def enviar_ao_github():
+    repositorio = repositorio_selecionado()
+
+    if not repositorio:
+        messagebox.showwarning(
+            "Seleção necessária",
+            "Selecione um repositório.",
+        )
+        return
+
+    caminho = repositorio["caminho"]
+    remoto = obter_remoto(caminho)
+    branch = obter_branch_atual(caminho)
+
+    if not remoto:
+        messagebox.showwarning(
+            "GitHub não configurado",
+            "Configure o repositório remoto antes de enviar.",
+        )
+        return
+
+    confirmar = messagebox.askyesno(
+        "Enviar ao GitHub",
+        f"Branch: {branch}\n"
+        f"Destino: {remoto}\n\n"
+        "Deseja enviar os commits ao GitHub?",
+    )
+
+    if not confirmar:
+        return
+
+    try:
+        resultado = enviar_para_remoto(caminho)
+        mostrar_detalhes()
+
+        messagebox.showinfo(
+            "Envio concluído",
+            resultado or "Os commits foram enviados ao GitHub.",
+        )
+
+    except (RuntimeError, ValueError) as erro:
+        messagebox.showerror(
+            "Não foi possível enviar ao GitHub",
+            str(erro),
+        )
+
+
 def remover_repositorio():
     repositorio = repositorio_selecionado()
 
@@ -433,6 +572,7 @@ def remover_repositorio():
         excluir_repositorio(
             repositorio["chave"]
         )
+
         atualizar_lista()
 
     except Exception as erro:
@@ -446,8 +586,14 @@ def limpar_detalhes():
     nome_valor.config(
         text="Nenhum repositório selecionado"
     )
+
     caminho_valor.config(text="-")
     branch_valor.config(text="-")
+
+    remoto_valor.config(
+        text="Nenhum repositório remoto configurado"
+    )
+
     caixa_branches.set("")
     caixa_branches["values"] = []
 
@@ -455,6 +601,8 @@ def limpar_detalhes():
     lista_historico.delete(0, tk.END)
     campo_mensagem.delete(0, tk.END)
 
+
+# Janela principal
 
 janela = tk.Tk()
 janela.title("Git Desktop Local")
@@ -471,6 +619,7 @@ painel_esquerdo = ttk.Frame(
     janela,
     padding=15,
 )
+
 painel_esquerdo.pack(
     side=tk.LEFT,
     fill=tk.Y,
@@ -491,10 +640,12 @@ lista_repositorios = tk.Listbox(
     font=("Segoe UI", 11),
     exportselection=False,
 )
+
 lista_repositorios.pack(
     fill=tk.BOTH,
     expand=True,
 )
+
 lista_repositorios.bind(
     "<<ListboxSelect>>",
     mostrar_detalhes,
@@ -522,6 +673,7 @@ painel_direito = ttk.Frame(
     janela,
     padding=20,
 )
+
 painel_direito.pack(
     side=tk.RIGHT,
     fill=tk.BOTH,
@@ -533,6 +685,7 @@ nome_valor = ttk.Label(
     text="Nenhum repositório selecionado",
     font=("Segoe UI", 20, "bold"),
 )
+
 nome_valor.pack(anchor=tk.W)
 
 caminho_valor = ttk.Label(
@@ -540,9 +693,35 @@ caminho_valor = ttk.Label(
     text="-",
     foreground="#555555",
 )
+
 caminho_valor.pack(
     anchor=tk.W,
     pady=(5, 15),
+)
+
+ttk.Label(
+    painel_direito,
+    text="Repositório remoto:",
+).pack(anchor=tk.W)
+
+remoto_valor = ttk.Label(
+    painel_direito,
+    text="Nenhum repositório remoto configurado",
+    foreground="#555555",
+)
+
+remoto_valor.pack(
+    anchor=tk.W,
+    pady=(3, 5),
+)
+
+ttk.Button(
+    painel_direito,
+    text="Configurar GitHub",
+    command=configurar_repositorio_remoto,
+).pack(
+    anchor=tk.W,
+    pady=(0, 15),
 )
 
 ttk.Label(
@@ -555,10 +734,12 @@ branch_valor = ttk.Label(
     text="-",
     font=("Segoe UI", 11, "bold"),
 )
+
 branch_valor.pack(
     anchor=tk.W,
     pady=(0, 10),
 )
+
 ttk.Label(
     painel_direito,
     text="Branches disponíveis:",
@@ -569,14 +750,17 @@ caixa_branches = ttk.Combobox(
     state="readonly",
     font=("Segoe UI", 10),
 )
+
 caixa_branches.pack(
     fill=tk.X,
     pady=(5, 10),
 )
 
+
 # Botões de ações
 
 painel_botoes = ttk.Frame(painel_direito)
+
 painel_botoes.pack(
     fill=tk.X,
     pady=(0, 15),
@@ -622,6 +806,15 @@ ttk.Button(
     painel_botoes,
     text="Mesclar branch",
     command=mesclar_branch_selecionada,
+).pack(
+    side=tk.LEFT,
+    padx=(0, 5),
+)
+
+ttk.Button(
+    painel_botoes,
+    text="Enviar ao GitHub",
+    command=enviar_ao_github,
 ).pack(side=tk.LEFT)
 
 
@@ -638,6 +831,7 @@ lista_arquivos = tk.Listbox(
     height=8,
     font=("Consolas", 10),
 )
+
 lista_arquivos.pack(
     fill=tk.BOTH,
     expand=True,
@@ -657,6 +851,7 @@ campo_mensagem = ttk.Entry(
     painel_direito,
     font=("Segoe UI", 11),
 )
+
 campo_mensagem.pack(
     fill=tk.X,
     pady=5,
@@ -685,6 +880,7 @@ lista_historico = tk.Listbox(
     height=8,
     font=("Consolas", 10),
 )
+
 lista_historico.pack(
     fill=tk.BOTH,
     expand=True,

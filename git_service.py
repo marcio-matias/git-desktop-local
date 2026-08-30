@@ -156,3 +156,66 @@ def mesclar_branch(caminho, nome):
         "merge",
         nome,
     )
+def obter_remoto(caminho):
+    try:
+        return executar_git(
+            caminho,
+            "remote",
+            "get-url",
+            "origin",
+        )
+
+    except RuntimeError:
+        return ""
+
+
+def configurar_remoto(caminho, url):
+    url = url.strip()
+
+    if not url:
+        raise ValueError(
+            "Digite a URL do repositório no GitHub."
+        )
+
+    remoto_atual = obter_remoto(caminho)
+
+    if remoto_atual:
+        return executar_git(
+            caminho,
+            "remote",
+            "set-url",
+            "origin",
+            url,
+        )
+
+    return executar_git(
+        caminho,
+        "remote",
+        "add",
+        "origin",
+        url,
+    )
+
+
+def enviar_para_remoto(caminho):
+    remoto = obter_remoto(caminho)
+
+    if not remoto:
+        raise ValueError(
+            "Configure o repositório remoto antes de enviar."
+        )
+
+    branch = obter_branch_atual(caminho)
+
+    if branch in ("", "Sem commits", "Indisponível"):
+        raise ValueError(
+            "Crie pelo menos um commit antes de enviar ao GitHub."
+        )
+
+    return executar_git(
+        caminho,
+        "push",
+        "--set-upstream",
+        "origin",
+        branch,
+    )
